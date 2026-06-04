@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package order.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// CommandType enumerates the lifecycle commands a client issues for an order.
+// PLACE creates the order; the rest drive state transitions, validated by
+// order-processor against the order's persisted state.
+enum CommandType {
+  COMMAND_TYPE_UNSPECIFIED = 0;
+  COMMAND_TYPE_PLACE = 1;
+  COMMAND_TYPE_CONFIRM = 2;
+  COMMAND_TYPE_PREPARE = 3;
+  COMMAND_TYPE_DISPATCH = 4;
+  COMMAND_TYPE_DELIVER = 5;
+  COMMAND_TYPE_CANCEL = 6;
+}
+
+// OrderItem is a single line item, present only on PLACE commands.
+message OrderItem {
+  string sku = 1;
+  string name = 2;
+  int32 quantity = 3;
+  int64 unit_price_cents = 4;
+}
+
+// OrderCommand is the single message type published to the `orders` topic.
+// It is keyed by order_id, so all commands for one order land on one partition
+// and are processed in order. event_id is unique and used for idempotency.
+message OrderCommand {
+  string event_id = 1;
+  string order_id = 2;
+  CommandType type = 3;
+  google.protobuf.Timestamp issued_at = 4;
+
+  // The fields below are populated only for COMMAND_TYPE_PLACE.
+  repeated OrderItem items = 5;
+  int64 total_cents = 6;
+  string customer = 7;
+}

@@ -16,7 +16,7 @@ Decisions already made in discussion are recorded as facts below. These are the
 choices I'm **assuming** where we didn't explicitly decide — correct any of them
 now or I'll proceed with them:
 
-1. **Go 1.24** (latest stable), one toolchain version across all services.
+1. **Go 1.26** (installed toolchain), one version across all services.
 2. **HTTP:** standard library `net/http` with Go 1.22+ method+pattern routing —
    no web framework (boring, zero deps).
 3. **Postgres access:** `sqlc` generates type-safe Go from hand-written SQL,
@@ -128,7 +128,7 @@ poison (demo) client ─POST /admin/simulate {count, poison_pct}─▶ order-ing
 
 ## Tech Stack
 
-- **Language:** Go 1.24
+- **Language:** Go 1.26
 - **Messaging:** Apache Kafka (KRaft), client `github.com/segmentio/kafka-go`
 - **Storage:** PostgreSQL 16; `sqlc`-generated type-safe queries over the
   `github.com/jackc/pgx/v5` driver (committed output)
