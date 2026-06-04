@@ -64,30 +64,42 @@ PLACED → CONFIRMED → PREPARING → DISPATCHED → DELIVERED
    └──────────────┴── CANCELLED / FAILED (terminal)
 ```
 
-The `order-processor` owns these transitions. Invalid transitions are rejected
-and dead-lettered.
+Transitions are **client-driven**: a client (or `tools/loadgen`) sends one
+command per transition to `order-ingest`, which emits it to Kafka.
+`order-processor` validates each command against the order's *persisted* state,
+applies legal transitions, and **dead-letters illegal ones** (e.g. DELIVER
+before DISPATCH).
 
 ### Topology (who talks to what)
 
 ```
-write path     client ─POST /orders──────────▶ order-ingest ─produce─▶ (orders) ─▶ order-processor ─▶ Postgres
-read path      client ─GET /orders[/{id}]────▶ order-query ─────────────────────────────────────────▶ Postgres
-dead-letter    order-processor ─on failure───▶ (orders.DLT)
-replay         client ─POST /admin/replay────▶ order-ingest ─drain (orders.DLT) → republish─▶ (orders)
-poison (demo)  client ─POST /admin/simulate {count, poison_pct}─▶ order-ingest ─▶ (orders)
+commands      client ─▶ order-ingest ─produce(key=order_id, 3 partitions)─▶ (orders) ─consume─▶ order-processor ─persist─▶ Postgres
+                POST /orders (place);  POST /orders/{id}/{confirm|prepare|dispatch|deliver|cancel}
+read          client ─GET /orders[/{id}]──▶ order-query ────────────────────────────────────────────────────────▶ Postgres
+dead-letter   order-processor ─illegal transition / poison─▶ (orders.DLT)
+replay        client ─POST /admin/replay──▶ order-ingest ─drain (orders.DLT) → republish─▶ (orders)
+poison (demo) client ─POST /admin/simulate {count, poison_pct}─▶ order-ingest ─▶ (orders)   (illegal-transition commands)
 ```
 
 | Service | HTTP | Kafka | Postgres |
 |---|---|---|---|
-| **order-ingest** | in: `POST /orders`, `POST /admin/simulate`, `POST /admin/replay` | write `orders`; read `orders.DLT` (replay only) | ❌ |
+| **order-ingest** | in: `POST /orders` (place), `POST /orders/{id}/{confirm,prepare,dispatch,deliver,cancel}`, `POST /admin/simulate`, `POST /admin/replay` | write `orders` (key=`order_id`, 3 partitions); read `orders.DLT` (replay only) | ❌ |
 | **order-processor** | `/healthz`,`/readyz` only | read `orders`; write `orders.DLT` | ✅ read+write |
 | **order-query** | in: `GET /orders`, `GET /orders/{id}` | ❌ | ✅ read |
 
 ### Key mechanics (decided)
 
-- **Contract:** one `contracts/order.proto` is the single source of truth.
-  `order-ingest` and `order-processor` generate their own Go from it;
-  `order-query` never touches Kafka, so it has no generated contract code.
+- **Contract:** one `contracts/order.proto` is the single source of truth. It
+  models an `OrderCommand` envelope: `event_id`, `order_id`, `type` ∈
+  {`PLACE`,`CONFIRM`,`PREPARE`,`DISPATCH`,`DELIVER`,`CANCEL`}, plus items/total
+  (for `PLACE`). `order-ingest` and `order-processor` generate their own Go from
+  it; `order-query` never touches Kafka, so it has no generated contract code.
+- **Commands & transitions:** the lifecycle is command-driven. `order-ingest`
+  emits an `OrderCommand` (PLACE on `POST /orders`; the rest on the per-id
+  endpoints) **without checking legality** — it has no DB. Transition endpoints
+  return `202`; legality is decided asynchronously. `order-processor` validates
+  each command against the order's persisted state via the state machine,
+  applies legal ones, and dead-letters illegal ones.
 - **CQRS in Postgres:** normalized write tables (`orders`, `order_items`,
   `order_events`) are the source of truth; a denormalized read projection
   (`order_view`) is maintained by `order-processor` and read by `order-query`.
@@ -107,9 +119,10 @@ poison (demo)  client ─POST /admin/simulate {count, poison_pct}─▶ order-in
   the normal path (idempotency makes this safe).
 - **Poison injection (demo):** `POST /orders` validates and rejects bad input
   with `400` (a real API). `POST /admin/simulate {count, poison_pct}` emits a
-  burst where `poison_pct`% are **schema-valid but business-invalid** (e.g.
-  illegal initial state) and are pushed to Kafka *without* semantic validation,
-  so they reach `order-processor` and exercise the DLQ.
+  burst where `poison_pct`% are **schema-valid but business-invalid** (e.g. an
+  illegal transition like DELIVER before DISPATCH) and are pushed to Kafka
+  *without* semantic validation, so they reach `order-processor` and exercise
+  the DLQ.
 
 ---
 
@@ -294,9 +307,10 @@ Specific, testable conditions for "done":
 1. **One-command boot:** `make up` brings up kafka, postgres, migrate,
    order-ingest, order-processor, order-query; all report healthy via compose
    healthchecks.
-2. **Happy path:** `POST /orders` returns `202` with an order id; within a short
-   window `GET /orders/{id}` shows the order, and it advances through
-   `PLACED → … → DELIVERED`.
+2. **Happy path:** `POST /orders` returns `202` with an order id; issuing the
+   transition commands (`confirm`→`prepare`→`dispatch`→`deliver`) drives it
+   through `PLACED → … → DELIVERED`, observable via `GET /orders/{id}`.
+   `make seed` performs this sequence.
 3. **Validation:** malformed `POST /orders` returns `400` and produces nothing
    to Kafka.
 4. **Idempotency:** the same event delivered twice results in exactly one row
