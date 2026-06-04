@@ -1,0 +1,19 @@
+# Secrets / local env
+.env
+*.local
+
+# Go build artifacts
+*.exe
+*.test
+*.out
+bin/
+dist/
+
+# Coverage
+coverage.*
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
