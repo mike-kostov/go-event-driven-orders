@@ -32,6 +32,28 @@ services:
       retries: 15
       start_period: 20s
 
+  # One-shot: create topics with explicit partition counts once Kafka is healthy,
+  # then exit. orders is keyed by order_id (3 partitions => per-order ordering);
+  # the dead-letter topic needs no partitioning. Auto-create is disabled.
+  topic-init:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: oeo-topic-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic orders --partitions 3 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic orders.DLT --partitions 1 --replication-factor 1
+        echo "== topics =="
+        kafka-topics --bootstrap-server kafka:9092 --describe --topic orders
+        kafka-topics --bootstrap-server kafka:9092 --describe --topic orders.DLT
+
   postgres:
     image: postgres:16
     container_name: oeo-postgres
