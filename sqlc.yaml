@@ -1,0 +1,23 @@
+version: "2"
+sql:
+  # order-processor: write model + read-projection maintenance
+  - engine: postgresql
+    schema: db/migrations
+    queries: order-processor/internal/store/query.sql
+    gen:
+      go:
+        package: store
+        out: order-processor/internal/store
+        sql_package: pgx/v5
+        emit_json_tags: true
+
+  # order-query: read-only access to the order_view projection
+  - engine: postgresql
+    schema: db/migrations
+    queries: order-query/internal/store/query.sql
+    gen:
+      go:
+        package: store
+        out: order-query/internal/store
+        sql_package: pgx/v5
+        emit_json_tags: true
