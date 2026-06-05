@@ -125,6 +125,7 @@ services:
     environment:
       KAFKA_BROKERS: kafka:9092
       KAFKA_TOPIC: orders
+      KAFKA_DLQ_TOPIC: orders.DLT
       KAFKA_GROUP: order-processor
       DATABASE_URL: postgres://${POSTGRES_USER:-orders}:${POSTGRES_PASSWORD:-orders}@postgres:5432/${POSTGRES_DB:-orders}?sslmode=disable
       HTTP_ADDR: ":8080"

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mike-kostov/go-event-driven-orders/order-processor/internal/consume"
+	"github.com/mike-kostov/go-event-driven-orders/order-processor/internal/deadletter"
 	"github.com/mike-kostov/go-event-driven-orders/order-processor/internal/processor"
 )
 
@@ -32,6 +33,7 @@ func main() {
 	var (
 		brokers  = getenv("KAFKA_BROKERS", "kafka:9092")
 		topic    = getenv("KAFKA_TOPIC", "orders")
+		dlqTopic = getenv("KAFKA_DLQ_TOPIC", "orders.DLT")
 		group    = getenv("KAFKA_GROUP", "order-processor")
 		dbURL    = getenv("DATABASE_URL", "postgres://orders:orders@postgres:5432/orders?sslmode=disable")
 		httpAddr = getenv("HTTP_ADDR", ":8080")
@@ -54,12 +56,16 @@ func main() {
 		}
 	}()
 
+	dlq := deadletter.NewWriter(strings.Split(brokers, ","), dlqTopic)
+	defer dlq.Close()
+
 	handler := processor.NewHandler(pool, log)
-	consumer := consume.New(strings.Split(brokers, ","), topic, group, handler, log)
+	consumer := consume.New(strings.Split(brokers, ","), topic, group, handler, dlq, log)
 	defer consumer.Close()
 
 	log.Info("order-processor started",
-		slog.String("brokers", brokers), slog.String("topic", topic), slog.String("group", group))
+		slog.String("brokers", brokers), slog.String("topic", topic),
+		slog.String("dlq_topic", dlqTopic), slog.String("group", group))
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- consumer.Run(ctx) }()
