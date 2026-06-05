@@ -99,6 +99,8 @@ services:
     environment:
       KAFKA_BROKERS: kafka:9092
       KAFKA_TOPIC: orders
+      KAFKA_DLQ_TOPIC: orders.DLT
+      KAFKA_REPLAY_GROUP: order-ingest-replay
       HTTP_ADDR: ":8080"
     ports:
       - "8080:8080"

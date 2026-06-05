@@ -51,3 +51,9 @@ have a deliberate recovery path.
 - `order-processor` is also a *producer* to `orders.DLT`; `order-ingest` reads
   `orders.DLT` only during replay (keeps each service's Kafka role coherent).
 - The load/chaos scenario (`make chaos`) exercises this end to end.
+- **Replay is bounded by a high-watermark snapshot.** A replay re-emits to
+  `orders`, and a still-permanently-failing message is dead-lettered again
+  *during* the same replay. If replay kept consuming, it would loop forever. So
+  replay snapshots the dead-letter topic's end offset at the start and stops
+  there — re-dead-lettered messages are left for a future, deliberate replay
+  (run after the root cause is fixed).

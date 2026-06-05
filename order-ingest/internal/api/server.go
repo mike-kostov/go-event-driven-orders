@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	mrand "math/rand/v2"
 	"net/http"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -22,13 +23,19 @@ type Producer interface {
 	Produce(ctx context.Context, c *orderv1.OrderCommand) error
 }
 
+// Replayer drains the dead-letter topic back into orders.
+type Replayer interface {
+	Replay(ctx context.Context) (int, error)
+}
+
 type Server struct {
 	producer Producer
+	replayer Replayer
 	log      *slog.Logger
 }
 
-func NewServer(p Producer, log *slog.Logger) *Server {
-	return &Server{producer: p, log: log}
+func NewServer(p Producer, replayer Replayer, log *slog.Logger) *Server {
+	return &Server{producer: p, replayer: replayer, log: log}
 }
 
 func (s *Server) Routes() http.Handler {
@@ -39,6 +46,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /orders/{id}/dispatch", s.transition(orderv1.CommandType_COMMAND_TYPE_DISPATCH))
 	mux.Handle("POST /orders/{id}/deliver", s.transition(orderv1.CommandType_COMMAND_TYPE_DELIVER))
 	mux.Handle("POST /orders/{id}/cancel", s.transition(orderv1.CommandType_COMMAND_TYPE_CANCEL))
+	mux.HandleFunc("POST /admin/simulate", s.handleSimulate)
+	mux.HandleFunc("POST /admin/replay", s.handleReplay)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -127,6 +136,79 @@ func (s *Server) transition(t orderv1.CommandType) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"order_id": id, "command": t.String()})
 	}
+}
+
+type simulateRequest struct {
+	Count     int `json:"count"`
+	PoisonPct int `json:"poison_pct"`
+}
+
+const (
+	defaultSimulateCount = 10
+	maxSimulateCount     = 5000
+)
+
+// handleSimulate emits a burst of orders for the load/chaos demo. poison_pct% of
+// them are illegal-transition commands (DELIVER on a brand-new order) that
+// bypass validation, so they reach the processor and get dead-lettered.
+func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
+	var req simulateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if req.Count <= 0 {
+		req.Count = defaultSimulateCount
+	}
+	if req.Count > maxSimulateCount {
+		http.Error(w, "count too large", http.StatusBadRequest)
+		return
+	}
+	if req.PoisonPct < 0 || req.PoisonPct > 100 {
+		http.Error(w, "poison_pct must be 0..100", http.StatusBadRequest)
+		return
+	}
+
+	good, poison := 0, 0
+	for i := 0; i < req.Count; i++ {
+		var cmd *orderv1.OrderCommand
+		if mrand.IntN(100) < req.PoisonPct {
+			// Poison: DELIVER on a fresh order id — illegal (no prior PLACE).
+			cmd = &orderv1.OrderCommand{
+				EventId: newID(), OrderId: newID(),
+				Type: orderv1.CommandType_COMMAND_TYPE_DELIVER, IssuedAt: timestamppb.Now(),
+			}
+			poison++
+		} else {
+			cmd = &orderv1.OrderCommand{
+				EventId: newID(), OrderId: newID(),
+				Type: orderv1.CommandType_COMMAND_TYPE_PLACE, IssuedAt: timestamppb.Now(),
+				Customer:   "loadgen",
+				TotalCents: 1500,
+				Items: []*orderv1.OrderItem{
+					{Sku: "PIZZA", Name: "Margherita", Quantity: 1, UnitPriceCents: 1500},
+				},
+			}
+			good++
+		}
+		if err := s.producer.Produce(r.Context(), cmd); err != nil {
+			s.log.Error("simulate produce", slog.Any("err", err))
+			http.Error(w, "failed mid-simulation", http.StatusInternalServerError)
+			return
+		}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"produced": req.Count, "good": good, "poison": poison})
+}
+
+// handleReplay drains the dead-letter topic back into orders.
+func (s *Server) handleReplay(w http.ResponseWriter, r *http.Request) {
+	n, err := s.replayer.Replay(r.Context())
+	if err != nil {
+		s.log.Error("replay", slog.Any("err", err))
+		http.Error(w, "replay failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"replayed": n})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -34,10 +34,13 @@ func (p *Writer) Produce(ctx context.Context, c *orderv1.OrderCommand) error {
 	if err != nil {
 		return fmt.Errorf("marshal command: %w", err)
 	}
-	return p.w.WriteMessages(ctx, kafka.Message{
-		Key:   []byte(c.GetOrderId()),
-		Value: b,
-	})
+	return p.ProduceRaw(ctx, []byte(c.GetOrderId()), b)
+}
+
+// ProduceRaw publishes pre-encoded bytes with the given key. Used by replay to
+// re-emit dead-lettered messages to the orders topic verbatim.
+func (p *Writer) ProduceRaw(ctx context.Context, key, value []byte) error {
+	return p.w.WriteMessages(ctx, kafka.Message{Key: key, Value: value})
 }
 
 func (p *Writer) Close() error { return p.w.Close() }
