@@ -57,7 +57,7 @@ func (r *Replayer) Replay(ctx context.Context) (int, error) {
 		MinBytes: 1,
 		MaxBytes: 10e6,
 	})
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 
 	n := 0
 	for {
@@ -99,6 +99,6 @@ func (r *Replayer) highWatermark(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	return conn.ReadLastOffset()
 }

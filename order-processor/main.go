@@ -57,11 +57,11 @@ func main() {
 	}()
 
 	dlq := deadletter.NewWriter(strings.Split(brokers, ","), dlqTopic)
-	defer dlq.Close()
+	defer func() { _ = dlq.Close() }()
 
 	handler := processor.NewHandler(pool, log)
 	consumer := consume.New(strings.Split(brokers, ","), topic, group, handler, dlq, log)
-	defer consumer.Close()
+	defer func() { _ = consumer.Close() }()
 
 	log.Info("order-processor started",
 		slog.String("brokers", brokers), slog.String("topic", topic),

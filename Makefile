@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help up down ps logs generate proto sqlc migrate seed load lag chaos
+.PHONY: help up down ps logs generate proto sqlc migrate seed load lag chaos test lint
+
+MODULES := order-ingest order-processor order-query tools/loadgen
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -47,6 +49,12 @@ lag: ## Show order-processor consumer-group lag
 
 chaos: ## Inject a poison burst, kill -9 the processor mid-flight, prove no loss
 	bash scripts/chaos.sh
+
+test: ## Run tests across all modules (set ARGS=-short to skip integration tests)
+	@for m in $(MODULES); do echo "== $$m =="; (cd $$m && go test $(ARGS) ./...) || exit 1; done
+
+lint: ## Run golangci-lint across all modules
+	@for m in $(MODULES); do echo "== $$m =="; (cd $$m && golangci-lint run) || exit 1; done
 
 up: ## Start the stack (detached, build, wait for healthy); creates .env if missing
 	@test -f .env || cp .env.example .env

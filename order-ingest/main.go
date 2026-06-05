@@ -41,10 +41,10 @@ func main() {
 
 	brokerList := strings.Split(brokers, ",")
 	writer := produce.NewWriter(brokerList, topic)
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 
 	replayer := replay.New(brokerList, dlqTopic, replayGroup, writer, log)
-	defer replayer.Close()
+	defer func() { _ = replayer.Close() }()
 
 	srv := &http.Server{
 		Addr:    httpAddr,

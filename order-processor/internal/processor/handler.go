@@ -65,7 +65,7 @@ func (h *Handler) Handle(ctx context.Context, c *orderv1.OrderCommand) error {
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	q := store.New(tx)
 
 	// Idempotency gate (ADR-0005): if we've seen this event, it's a no-op.
