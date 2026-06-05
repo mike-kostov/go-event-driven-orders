@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help up down ps logs generate proto sqlc
+.PHONY: help up down ps logs generate proto sqlc migrate seed
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -20,6 +20,24 @@ sqlc: ## generate type-safe Go from SQL into order-processor + order-query
 	sqlc generate
 	cd order-processor && go mod tidy
 	cd order-query && go mod tidy
+
+migrate: ## Apply DB migrations against the running stack (one-shot)
+	docker compose run --rm migrate
+
+seed: ## Place an order and walk it PLACED -> CONFIRMED -> ... -> DELIVERED
+	@INGEST=$${INGEST:-localhost:8080}; QUERY=$${QUERY:-localhost:8081}; set -e; \
+	resp=$$(curl -fsS -X POST $$INGEST/orders -H 'Content-Type: application/json' \
+	  -d '{"customer":"alice","items":[{"sku":"PIZZA","name":"Margherita","quantity":1,"unit_price_cents":1500}]}'); \
+	id=$$(printf '%s' "$$resp" | sed -E 's/.*"order_id":"([^"]+)".*/\1/'); \
+	echo "placed order $$id"; \
+	for c in confirm prepare dispatch deliver; do \
+	  curl -fsS -X POST $$INGEST/orders/$$id/$$c >/dev/null; \
+	done; \
+	for i in 1 2 3 4 5 6 7 8 9 10; do \
+	  st=$$(curl -fsS $$QUERY/orders/$$id | sed -E 's/.*"state":"([^"]+)".*/\1/'); \
+	  [ "$$st" = "DELIVERED" ] && break; sleep 0.3; \
+	done; \
+	echo "final state:"; curl -fsS $$QUERY/orders/$$id; echo
 
 up: ## Start the stack (detached, build, wait for healthy); creates .env if missing
 	@test -f .env || cp .env.example .env
