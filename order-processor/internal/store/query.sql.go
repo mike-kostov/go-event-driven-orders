@@ -11,6 +11,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const eventExists = `-- name: EventExists :one
+SELECT EXISTS (SELECT 1 FROM order_events WHERE event_id = $1)
+`
+
+// Idempotency check (ADR-0005): true if this event was already processed.
+// Checked before computing the transition so a redelivered command is a no-op
+// rather than being re-evaluated against the already-advanced state.
+func (q *Queries) EventExists(ctx context.Context, eventID string) (bool, error) {
+	row := q.db.QueryRow(ctx, eventExists, eventID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getOrderState = `-- name: GetOrderState :one
 SELECT state FROM orders WHERE order_id = $1
 `
@@ -37,8 +51,8 @@ type InsertEventParams struct {
 	ToState   string      `json:"to_state"`
 }
 
-// Idempotency anchor (ADR-0005): returns a row only when newly inserted.
-// On conflict (already processed), returns no row so the caller can skip.
+// Records the applied transition. ON CONFLICT DO NOTHING is a backstop; the
+// EventExists check above is the primary idempotency gate.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (string, error) {
 	row := q.db.QueryRow(ctx, insertEvent,
 		arg.EventID,

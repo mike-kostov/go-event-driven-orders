@@ -1,6 +1,12 @@
+-- name: EventExists :one
+-- Idempotency check (ADR-0005): true if this event was already processed.
+-- Checked before computing the transition so a redelivered command is a no-op
+-- rather than being re-evaluated against the already-advanced state.
+SELECT EXISTS (SELECT 1 FROM order_events WHERE event_id = $1);
+
 -- name: InsertEvent :one
--- Idempotency anchor (ADR-0005): returns a row only when newly inserted.
--- On conflict (already processed), returns no row so the caller can skip.
+-- Records the applied transition. ON CONFLICT DO NOTHING is a backstop; the
+-- EventExists check above is the primary idempotency gate.
 INSERT INTO order_events (event_id, order_id, type, from_state, to_state)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (event_id) DO NOTHING
