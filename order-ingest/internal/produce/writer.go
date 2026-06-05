@@ -5,6 +5,7 @@ package produce
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 	"google.golang.org/protobuf/proto"
@@ -24,6 +25,7 @@ func NewWriter(brokers []string, topic string) *Writer {
 			Balancer:               &kafka.Hash{}, // hash(key) -> partition
 			RequiredAcks:           kafka.RequireAll,
 			AllowAutoTopicCreation: false,
+			BatchTimeout:           10 * time.Millisecond, // flush quickly (default 1s)
 		},
 	}
 }

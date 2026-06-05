@@ -17,3 +17,6 @@ coverage.*
 *.swp
 .idea/
 .vscode/
+
+# Built loadgen binary
+/tools/loadgen/loadgen

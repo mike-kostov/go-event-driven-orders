@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help up down ps logs generate proto sqlc migrate seed
+.PHONY: help up down ps logs generate proto sqlc migrate seed load lag chaos
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -38,6 +38,15 @@ seed: ## Place an order and walk it PLACED -> CONFIRMED -> ... -> DELIVERED
 	  [ "$$st" = "DELIVERED" ] && break; sleep 0.3; \
 	done; \
 	echo "final state:"; curl -fsS $$QUERY/orders/$$id; echo
+
+load: ## Drive sustained load at order-ingest (override: ARGS="-rate=200 -duration=30s -poison-pct=10")
+	cd tools/loadgen && go run . $(ARGS)
+
+lag: ## Show order-processor consumer-group lag
+	docker compose exec kafka kafka-consumer-groups --bootstrap-server localhost:9092 --describe --group order-processor
+
+chaos: ## Inject a poison burst, kill -9 the processor mid-flight, prove no loss
+	bash scripts/chaos.sh
 
 up: ## Start the stack (detached, build, wait for healthy); creates .env if missing
 	@test -f .env || cp .env.example .env

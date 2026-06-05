@@ -23,6 +23,7 @@ func NewWriter(brokers []string, topic string) *Writer {
 			Balancer:               &kafka.LeastBytes{},
 			RequiredAcks:           kafka.RequireAll,
 			AllowAutoTopicCreation: false,
+			BatchTimeout:           10 * time.Millisecond, // flush quickly (default 1s)
 		},
 	}
 }
